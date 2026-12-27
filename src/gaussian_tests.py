@@ -29,10 +29,15 @@ def normality_table(returns: pd.DataFrame) -> pd.DataFrame:
         x = returns[col].dropna().to_numpy()
         jb, jb_p, skew, kurt = jarque_bera(x)
         sh_p = float(stats.shapiro(x[:5000]).pvalue) if len(x) > 3 else np.nan
-        # KS against fitted N(mean, std) with Lilliefors-style correction
-        z = (x - x.mean()) / x.std(ddof=1)
-        ks_stat = float(np.max(np.abs(
-            np.sort(z) - (np.arange(1, len(z) + 1) - 0.5) / len(z))))
+                # KS statistic against the fitted N(mean, std): the largest gap
+        # between the empirical CDF and Phi(z). (Parameters are estimated,
+        # so this is the Lilliefors setting -- the statistic itself is the
+        # usual KS distance, in [0, 1]; only its null distribution differs.)
+        z = np.sort((x - x.mean()) / x.std(ddof=1))
+        cdf = stats.norm.cdf(z)
+        ranks = np.arange(1, len(z) + 1)
+        ks_stat = float(max(np.max(ranks / len(z) - cdf),
+                            np.max(cdf - (ranks - 1) / len(z))))
         rows.append({
             "asset": col,
             "n_obs": len(x),
