@@ -80,8 +80,11 @@ def euler_allocation(pi: np.ndarray, mu_h: np.ndarray, Sigma_h: np.ndarray,
     grad = z * (Sigma_h @ pi) / sigma_p - mu_h
     comp = pi * grad
     total = float(z * sigma_p - pi @ mu_h)
-    # exact additivity by construction; renormalise for numerical noise
-    comp = comp * (total / comp.sum())
+    # Additivity is exact by Euler's theorem for homogeneous functions:
+    # sum_i pi_i dVaR/dpi_i = z_alpha sigma_p - pi'mu = total. Do not
+    # renormalise by total / comp.sum(): when total VaR is exactly zero
+    # (expected return offsets the quantile term) that ratio is 0/0 and
+    # would turn finite components into NaNs.
     return comp, total
 
 
@@ -105,16 +108,29 @@ def rorac(pi: np.ndarray, mu_h: np.ndarray, Sigma_h: np.ndarray, r: float,
 # Backtesting helpers (Kupiec POF + Christoffersen independence)
 # ---------------------------------------------------------------------------
 def kupiec_pof(breaches: int, n: int, alpha: float) -> float:
-    """Kupiec proportion-of-failures likelihood-ratio p-value."""
+    """Kupiec proportion-of-failures likelihood-ratio p-value.
+
+    LR = -2 log [ (1-p)^(n-k) p^k / (1-k/n)^(n-k) (k/n)^k ],  p = 1-alpha,
+    asymptotically chi2(1) under correct coverage. The boundary cases
+    k = 0 and k = n use the convention 0 * log 0 = 0 (the limit of
+    x log x as x -> 0), so an all-breach backtest returns p ~ 0 rather
+    than NaN from log(0).
+    """
     if n == 0:
         return np.nan
+    if not 0 <= breaches <= n:
+        raise ValueError("breaches must satisfy 0 <= breaches <= n")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must lie in (0, 1)")
     p = 1.0 - alpha
     k = breaches
-    if k == 0:
-        llr = -2.0 * n * np.log(1.0 - p)
-    else:
-        llr = (2.0 * (k * np.log(k / n) + (n - k) * np.log(1.0 - k / n)
-                      - (k * np.log(p) + (n - k) * np.log(1.0 - p))))
+
+    def xlogy(x: float, y: float) -> float:
+        return 0.0 if x == 0 else x * np.log(y)
+
+    log_lik_null = xlogy(n - k, 1.0 - p) + xlogy(k, p)
+    log_lik_alt = xlogy(n - k, 1.0 - k / n) + xlogy(k, k / n)
+    llr = -2.0 * (log_lik_null - log_lik_alt)
     return float(1.0 - stats.chi2.cdf(llr, df=1))
 
 
